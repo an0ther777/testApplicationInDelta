@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Тестовое — Таблица показателей + График (Vue 3)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #f5f7fa;
+      --text: #2b2f33;
+      --muted: #7a828a;
+      --table-border: #e6eaef;
+      --row-even: #f9fbfd;
+      --row-hover: #eef5fb;
+      --row-selected: #e6f2ff;
+      --green-50: #e8f7ed;
+      --green-500: #1aa36f;
+      --red-50: #fdeeee;
+      --red-500: #d64545;
+      --blue-50: #eef5ff;
+      --blue-500: #2f7dd1;
+      --badge: #f1f3f5;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+    }
+
+    .wrap {
+      max-width: 1080px;
+      margin: 36px auto;
+      padding: 0 16px 48px;
+    }
+
+    .card {
+      background: #fff;
+      border: 1px solid var(--table-border);
+      border-radius: 10px;
+      box-shadow: 0 1px 2px rgba(16,24,40,0.04);
+      overflow: hidden;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 16px 8px;
+      border-bottom: 1px solid var(--table-border);
+      background: #fff;
+    }
+
+    .header h2 { font-size: 16px; margin: 0; font-weight: 600; }
+    .header .summary { color: var(--muted); font-size: 13px; }
+
+    .chart-box {
+      position: relative;
+      height: 220px; 
+      padding: 12px 16px 8px;
+      border-bottom: 1px solid var(--table-border);
+      background: #fff;
+    }
+
+    .legend {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 6px 0 0 0;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .legend .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--blue-500); }
+   
+    #metricChart { width: 100% !important; height: 100% !important; display: block; }
+
+    table.metrics { width: 100%; border-collapse: collapse; font-size: 14px; }
+    table.metrics thead th {
+      text-align: left;
+      font-weight: 600;
+      font-size: 12px;
+      color: var(--muted);
+      background: #fbfcfe;
+      border-bottom: 1px solid var(--table-border);
+      padding: 10px 12px;
+    }
+    table.metrics thead th.num { text-align: right; }
+
+    table.metrics tbody tr { cursor: pointer; transition: background-color .15s ease; }
+    table.metrics tbody tr:nth-child(even) { background: var(--row-even); }
+    table.metrics tbody tr:hover { background: var(--row-hover); }
+    table.metrics tbody tr[aria-selected="true"] { background: var(--row-selected); }
+
+    table.metrics td {
+      padding: 12px;
+      border-bottom: 1px solid var(--table-border);
+      vertical-align: middle;
+    }
+
+    td.name { color: #2d333a; font-weight: 500; }
+    td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+    .delta {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 44px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-weight: 600;
+      font-size: 12px;
+      background: var(--badge);
+      color: var(--muted);
+    }
+    .delta.pos { background: var(--green-50); color: var(--green-500); }
+    .delta.neg { background: var(--red-50); color: var(--red-500); }
+
+    .footer-note {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 8px;
+      padding: 0 8px;
+    }
+
+    @media (max-width: 720px) {
+      .header { flex-direction: column; align-items: flex-start; gap: 4px; }
+      table.metrics thead th:nth-child(5),
+      table.metrics tbody td:nth-child(5) { display: none; }
+    }
+
+    tr:focus { outline: 2px solid var(--blue-500); outline-offset: -2px; }
+  </style>
+</head>
+<body>
+  <div id="app" class="wrap">
+    <div class="card">
+      <div class="header">
+        <h2>Операционные показатели</h2>
+        <div class="summary" v-if="summary">
+          Выручка сегодня: {{ formatCurrency(summary.revenue.today) }} · Изм.:
+          <span :class="['delta', deltaClass(summary.revenue.deltaPct)]">{{ signed(summary.revenue.deltaPct) }}%</span>
+        </div>
+      </div>
+      <div class="chart-box">
+        <canvas id="metricChart"></canvas>
+        <div class="legend" v-if="selected">
+          <span class="dot"></span>
+          График: {{ selected.name }} — последние 7 дней
+        </div>
+      </div>
+      <div class="table-box">
+        <table class="metrics" role="grid" aria-label="Таблица показателей">
+          <thead>
+            <tr>
+              <th>Показатель</th>
+              <th class="num">Текущий день</th>
+              <th class="num">Вчера</th>
+              <th class="num">Изм.</th>
+              <th class="num">Этот день недели</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="m in metrics" :key="m.id" tabindex="0"
+                :aria-selected="selected && selected.id === m.id"
+                @click="select(m)"
+                @keydown.enter.prevent="select(m)"
+                @keydown.space.prevent="select(m)">
+              <td class="name">{{ m.name }}</td>
+              <td class="num">{{ formatMaybeCurrency(m.today, m.kind) }}</td>
+              <td class="num">{{ formatMaybeCurrency(m.yesterday, m.kind) }}</td>
+              <td class="num">
+                <span :class="['delta', deltaClass(m.deltaPct)]">{{ signed(m.deltaPct) }}%</span>
+              </td>
+              <td class="num">{{ formatMaybeCurrency(m.weekday, m.kind) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="footer-note">Кликните по строке для смены графика. Демо работает без сборки: Vue 3 + Chart.js через CDN.</div>
+  </div>
+
+  <script src="https://unpkg.com/vue@3.4.21/dist/vue.global.prod.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+  <script>
+    const USE_MOCK = true; 
+    const API_URL = '/api/metrics.php';
+
+    function fetchMetrics() {
+      if (!USE_MOCK) return fetch(API_URL).then(r => r.json());
+      const payload = {
+        summary: {
+          revenue: { today: 500521, yesterday: 480521, weekday: 4805121, deltaPct: 4 }
+        },
+        metrics: [
+          { id: 'cash', name: 'Наличные', kind: 'currency', today: 300000, yesterday: 300000, weekday: 300000, deltaPct: 0, series: [50_000, 120_000, 180_000, 210_000, 190_000, 175_000, 220_000] },
+          { id: 'card', name: 'Безналичный расчет', kind: 'currency', today: 100000, yesterday: 100000, weekday: 100000, deltaPct: 0, series: [25_000, 30_000, 36_000, 40_000, 38_000, 41_000, 44_000] },
+          { id: 'credit', name: 'Кредитные карты', kind: 'currency', today: 100_521, yesterday: 100_521, weekday: 100_521, deltaPct: 0, series: [12_000, 17_000, 19_000, 22_000, 21_000, 20_000, 24_000] },
+          { id: 'avgcheck', name: 'Средний чек, руб', kind: 'currency', today: 1300, yesterday: 900, weekday: 900, deltaPct: 44, series: [820, 900, 1100, 1200, 1300, 1250, 1350] },
+          { id: 'avgguest', name: 'Средний гость, руб', kind: 'currency', today: 1200, yesterday: 800, weekday: 800, deltaPct: 50, series: [760, 820, 900, 980, 1100, 1150, 1200] },
+          { id: 'del_after', name: 'Удаления из чека (после оплаты), руб', kind: 'currency', today: 1000, yesterday: 1100, weekday: 900, deltaPct: -9, series: [1200, 1100, 1080, 1050, 1030, 1010, 1000] },
+          { id: 'del_before', name: 'Удаления из чека (до оплаты), руб', kind: 'currency', today: 1000, yesterday: 1000, weekday: 900, deltaPct: 0, series: [900, 950, 980, 990, 995, 1000, 1000] },
+          { id: 'checks', name: 'Количество чеков', kind: 'count', today: 34, yesterday: 36, weekday: 34, deltaPct: -6, series: [22, 26, 28, 30, 29, 27, 34] },
+          { id: 'guests', name: 'Количество гостей', kind: 'count', today: 34, yesterday: 36, weekday: 32, deltaPct: -6, series: [20, 24, 26, 28, 27, 25, 33] }
+        ]
+      };
+      return new Promise(res => setTimeout(() => res(payload), 300));
+    }
+
+    const { createApp, ref, computed, onMounted } = Vue;
+
+    createApp({
+      setup() {
+        const metrics = ref([]);
+        const summary = ref(null);
+        const selected = ref(null);
+        let chart;
+
+        const numberWithSpaces = (num) => {
+          if (num === null || num === undefined || Number.isNaN(num)) return '';
+          return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0');
+        };
+        const formatCurrency = (num) => `${numberWithSpaces(num)}\u00A0руб`;
+        const formatMaybeCurrency = (num, kind) => kind === 'currency' ? formatCurrency(num) : numberWithSpaces(num);
+        const signed = (n) => (n > 0 ? `+${n}` : `${n}`);
+        const deltaClass = (pct) => pct > 0 ? 'pos' : (pct < 0 ? 'neg' : '');
+
+        const load = async () => {
+          const data = await fetchMetrics();
+          metrics.value = data.metrics;
+          summary.value = data.summary;
+          selected.value = metrics.value[0] || null;
+          renderChart();
+        };
+
+        const select = (m) => {
+          selected.value = m;
+          renderChart();
+        };
+
+        const renderChart = () => {
+          const ctx = document.getElementById('metricChart');
+          const m = selected.value;
+          if (!ctx || !m) return;
+          const labels = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+          const data = m.series || [];
+
+          if (chart) chart.destroy();
+          requestAnimationFrame(() => {
+            chart = new Chart(ctx, {
+              type: 'line',
+              data: {
+              labels,
+              datasets: [{
+                label: m.name,
+                data,
+                borderColor: getComputedStyle(document.documentElement).getPropertyValue('--blue-500').trim() || '#2f7dd1',
+                backgroundColor: 'rgba(47,125,209,0.10)',
+                pointBackgroundColor: '#fff',
+                pointBorderColor: '#2f7dd1',
+                pointRadius: 4,
+                pointHoverRadius: 5,
+                tension: 0.3,
+                fill: true,
+              }]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              animation: { duration: 0 },
+              resizeDelay: 0,
+              plugins: {
+                legend: { display: false },
+                tooltip: {
+                  callbacks: {
+                    label: (ctx) => {
+                      const v = ctx.parsed.y;
+                      if (m.kind === 'currency') return ` ${formatCurrency(v)}`;
+                      return ` ${numberWithSpaces(v)}`;
+                    }
+                  }
+                }
+              },
+              scales: {
+                x: { grid: { color: 'rgba(0,0,0,0.04)' } },
+                y: {
+                  grid: { color: 'rgba(0,0,0,0.06)' },
+                  ticks: { callback: (v) => numberWithSpaces(v) }
+                }
+              }
+            }
+          });
+          });
+        };
+
+        onMounted(load);
+
+        return { metrics, summary, selected, select, formatCurrency, formatMaybeCurrency, signed, deltaClass };
+      }
+    }).mount('#app');
+  </script>
+</body>
+</html>
